@@ -347,3 +347,21 @@ body {
 .fade-in-presence {
   animation: fadeInSmooth 0.5s ease-out both;
 }
+
+/* === Vinyl Record Spin === */
+@keyframes vinylSpin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+.vinyl-spin {
+  animation: vinylSpin 4s linear infinite;
+}
+
+.vinyl-spin-slow {
+  animation: vinylSpin 8s linear infinite;
+}
+
+.vinyl-paused {
+  animation-play-state: paused;
+}

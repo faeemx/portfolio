@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import { useLanyard } from '@/lib/use-lanyard';
 import { DEFAULT_DISCORD_USER_ID } from '@/lib/discord-config';
 
@@ -10,121 +10,125 @@ interface DiscordProfileProps {
 
 function DiscordProfileSkeleton() {
   return (
-    <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-black/60 border border-white/10 text-left">
+    <div className="flex items-center gap-2 px-3 h-9 rounded-full bg-black/60 border border-white/10 w-36 sm:w-44">
       <div className="w-6 h-6 rounded-full bg-white/10 skeleton-shimmer shrink-0" />
-      <div className="flex flex-col gap-1 w-20 sm:w-28">
-        <div className="w-14 sm:w-16 h-2.5 rounded bg-white/10 skeleton-shimmer" />
-        <div className="w-16 sm:w-20 h-2 rounded bg-white/10 skeleton-shimmer" />
+      <div className="flex flex-col gap-1 flex-1 min-w-0">
+        <div className="w-14 h-2.5 rounded bg-white/10 skeleton-shimmer" />
+        <div className="w-16 h-2 rounded bg-white/10 skeleton-shimmer" />
       </div>
     </div>
   );
 }
 
+function getActivityImageUrl(activity: { id: string; assets?: { large_image?: string } }): string | null {
+  const img = activity.assets?.large_image;
+  if (!img) return null;
+  if (img.startsWith('mp:external/')) {
+    return `https://media.discordapp.net/external/${img.slice('mp:external/'.length)}`;
+  }
+  return `https://cdn.discordapp.com/app-assets/${activity.id}/${img}.png`;
+}
+
 export default function DiscordProfile({ userId = DEFAULT_DISCORD_USER_ID }: DiscordProfileProps) {
   const { data, loading } = useLanyard(userId);
   const [showDetails, setShowDetails] = useState(false);
-  const popoverRef = useRef<HTMLDivElement>(null);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Close popover when clicking outside or pressing Escape
-  useEffect(() => {
-    if (!showDetails) return;
+  const handleMouseEnter = useCallback(() => {
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    setShowDetails(true);
+  }, []);
 
-    const handleClickOutside = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        setShowDetails(false);
-      }
-    };
+  const handleMouseLeave = useCallback(() => {
+    hideTimer.current = setTimeout(() => setShowDetails(false), 120);
+  }, []);
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setShowDetails(false);
-      }
-    };
+  if (loading || !data) return <DiscordProfileSkeleton />;
 
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [showDetails]);
-
-  // Loading skeleton while data loads
-  if (loading || !data) {
-    return <DiscordProfileSkeleton />;
-  }
-
-  const user = data.discord_user;
+  const user   = data.discord_user;
   const status = data.discord_status || 'offline';
-  const isOnline = status !== 'offline';
 
-  // Find priority activity: Spotify first, then custom/game/VSCode
-  const spotify = data.listening_to_spotify ? data.spotify : null;
+  const spotify             = data.listening_to_spotify ? data.spotify : null;
   const nonCustomActivities = data.activities?.filter((a) => a.type !== 4) || [];
-  const customStatus = data.activities?.find((a) => a.type === 4);
-  const primaryActivity = nonCustomActivities[0];
+  const customStatus        = data.activities?.find((a) => a.type === 4);
+  const primaryActivity     = nonCustomActivities[0];
 
-  // Determine avatar URL
   const avatarUrl = user?.avatar
     ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=80`
     : 'https://cdn.discordapp.com/embed/avatars/0.png';
 
-  const statusColor = {
-    online: '#22c55e',
-    idle: '#eab308',
-    dnd: '#ef4444',
-    offline: '#71717a',
-  }[status];
+  const statusColor = { online: '#22c55e', idle: '#eab308', dnd: '#ef4444', offline: '#71717a' }[status];
+  const statusLabel = { online: 'Online', idle: 'Idle', dnd: 'Do Not Disturb', offline: 'Offline' }[status];
 
-  const statusLabel = {
-    online: 'Online',
-    idle: 'Away / Idle',
-    dnd: 'Do Not Disturb',
-    offline: 'Offline',
-  }[status];
-
-  // Activity brief text
-  let activityBrief = '';
-  let activityIcon = '●';
+  // Pill brief
+  let briefText   = statusLabel;
+  let briefIcon   = '●';
+  let briefAccent = statusColor;
 
   if (spotify) {
-    activityIcon = '♫';
-    activityBrief = `${spotify.song} — ${spotify.artist}`;
+    briefIcon   = '♫';
+    briefAccent = '#1db954';
+    briefText   = `${spotify.song} — ${spotify.artist}`;
   } else if (primaryActivity) {
-    if (primaryActivity.name.toLowerCase().includes('visual studio code') || primaryActivity.name.toLowerCase().includes('code')) {
-      activityIcon = '💻';
-      activityBrief = primaryActivity.details ? `VS Code: ${primaryActivity.details}` : 'Coding in VS Code';
-    } else {
-      activityIcon = '🎮';
-      activityBrief = primaryActivity.name;
-    }
+    const isVSCode =
+      primaryActivity.name.toLowerCase().includes('visual studio code') ||
+      primaryActivity.name.toLowerCase().includes('code');
+    briefIcon = isVSCode ? '💻' : '🎮';
+    briefText = primaryActivity.details
+      ? `${primaryActivity.name} · ${primaryActivity.details}`
+      : primaryActivity.name;
   } else if (customStatus?.state) {
-    activityIcon = '💭';
-    activityBrief = customStatus.state;
-  } else {
-    activityIcon = '●';
-    activityBrief = statusLabel;
+    briefIcon = '💭';
+    briefText = customStatus.state;
   }
 
-  const username = user?.global_name || user?.display_name || user?.username || 'Mando';
+  // Popover cover
+  let coverUrl: string | null = null;
+  let coverLabel  = '';
+  let coverAccent = statusColor;
+  let coverLine1  = '';
+  let coverLine2  = '';
+
+  if (spotify) {
+    coverUrl    = spotify.album_art_url;
+    coverLabel  = 'SPOTIFY';
+    coverAccent = '#1db954';
+    coverLine1  = spotify.song;
+    coverLine2  = `${spotify.artist} · ${spotify.album}`;
+  } else if (primaryActivity) {
+    coverUrl = getActivityImageUrl(primaryActivity);
+    const isVSCode =
+      primaryActivity.name.toLowerCase().includes('visual studio code') ||
+      primaryActivity.name.toLowerCase().includes('code');
+    coverLabel  = isVSCode ? 'CODING' : 'PLAYING';
+    coverAccent = isVSCode ? '#007acc' : '#7289da';
+    coverLine1  = primaryActivity.name;
+    coverLine2  = [primaryActivity.details, primaryActivity.state].filter(Boolean).join(' · ');
+  } else if (customStatus?.state) {
+    coverLabel = 'STATUS';
+    coverLine1 = customStatus.state;
+  }
+
+  // Clamp display name — Discord names can be long Unicode; show max ~12 chars in pill
+  const rawName  = user?.global_name || user?.display_name || user?.username || 'Mando';
+  // If name is long use username as fallback for the pill
+  const pillName = rawName.length > 14 ? (user?.username || rawName).slice(0, 14) : rawName;
 
   return (
-    <div ref={popoverRef} className="relative">
+    <div className="relative" onMouseEnter={handleMouseEnter} onMouseLeave={handleMouseLeave}>
+
+      {/* ── Fixed-height pill ── */}
       <button
-        onClick={() => setShowDetails(!showDetails)}
-        onMouseEnter={() => setShowDetails(true)}
-        onMouseLeave={() => setShowDetails(false)}
-        className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-black/60 border border-[var(--text-dim)] hover:border-[var(--accent)] backdrop-blur-md transition-all duration-300 group cursor-pointer text-left"
+        className="flex items-center gap-2 px-3 h-9 rounded-full bg-black/60 border border-[var(--text-dim)] hover:border-[var(--accent)] backdrop-blur-md transition-all duration-200 group cursor-pointer text-left"
         aria-label="Discord Status"
         aria-expanded={showDetails}
       >
-        {/* Avatar with Status Dot */}
+        {/* Avatar + dot */}
         <div className="relative w-6 h-6 shrink-0">
           <img
             src={avatarUrl}
-            alt={username}
-            className="w-full h-full rounded-full object-cover bg-neutral-900 border border-neutral-700"
+            alt={rawName}
+            className="w-full h-full rounded-full object-cover bg-neutral-900"
           />
           <span
             className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0d0d0d]"
@@ -132,108 +136,84 @@ export default function DiscordProfile({ userId = DEFAULT_DISCORD_USER_ID }: Dis
           />
         </div>
 
-        {/* User & Live Activity text */}
-        <div className="flex flex-col text-xs font-mono max-w-[140px] sm:max-w-[200px] md:max-w-[240px]">
-          <div className="flex items-center gap-1.5 leading-none">
-            <span className="text-white font-semibold truncate group-hover:text-[var(--accent)] transition-colors">
-              {username}
-            </span>
-            <span className="text-[10px] text-[var(--text-dim)] hidden sm:inline">
-              [discord]
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1 text-[11px] text-[var(--text-dim)] truncate mt-0.5">
-            <span style={{ color: spotify ? '#1db954' : statusColor }} className="shrink-0">
-              {activityIcon}
-            </span>
-            <span className="truncate group-hover:text-[var(--text-primary)] transition-colors">
-              {activityBrief}
-            </span>
+        {/* Name + activity — fixed width so pill never grows */}
+        <div className="flex flex-col text-xs font-mono w-[90px] sm:w-[110px]">
+          <span className="text-white font-semibold leading-none group-hover:text-[var(--accent)] transition-colors truncate">
+            {pillName}
+          </span>
+          <div className="flex items-center gap-1 mt-0.5">
+            <span className="text-[10px] shrink-0" style={{ color: briefAccent }}>{briefIcon}</span>
+            <span className="text-[10px] text-[var(--text-dim)] truncate">{briefText}</span>
           </div>
         </div>
       </button>
 
-      {/* Popover / Expanded Activity Modal on Hover/Click */}
+      {/* ── Popover ── */}
       {showDetails && (
-        <div
-          onMouseEnter={() => setShowDetails(true)}
-          onMouseLeave={() => setShowDetails(false)}
-          className="absolute right-0 top-full mt-2 w-80 p-4 bg-[#121214]/95 border border-[var(--text-dim)] rounded-xl shadow-2xl backdrop-blur-xl z-50 text-xs font-mono animate-in fade-in slide-in-from-top-1 duration-200"
-        >
-          {/* Header row */}
-          <div className="flex items-center gap-3 pb-3 border-b border-white/10">
-            <div className="relative w-12 h-12 shrink-0">
+        <div className="absolute right-0 top-full mt-2 w-72 bg-[#111113]/95 border border-white/10 rounded-2xl shadow-2xl backdrop-blur-xl z-50 overflow-hidden animate-in fade-in slide-in-from-top-1 duration-150">
+
+          {/* Cover / accent bar */}
+          {coverUrl ? (
+            <div className="relative h-24 w-full overflow-hidden">
+              <img src={coverUrl} alt={coverLine1} className="w-full h-full object-cover" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#111113] via-[#111113]/40 to-transparent" />
+              <span
+                className="absolute bottom-2 left-3 text-[9px] font-bold tracking-widest px-1.5 py-0.5 rounded"
+                style={{ color: coverAccent, backgroundColor: `${coverAccent}20`, border: `1px solid ${coverAccent}40` }}
+              >
+                {coverLabel}
+              </span>
+            </div>
+          ) : (
+            <div className="h-1 w-full" style={{ backgroundColor: statusColor }} />
+          )}
+
+          {/* Profile row */}
+          <div className="flex items-center gap-3 px-4 pt-3 pb-2">
+            <div className="relative w-10 h-10 shrink-0">
               <img
                 src={avatarUrl}
-                alt={username}
-                className="w-full h-full rounded-full object-cover bg-neutral-900 border border-neutral-700"
+                alt={rawName}
+                className="w-full h-full rounded-full object-cover bg-neutral-900 border border-white/10"
               />
               <span
-                className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-[#121214]"
+                className="absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#111113]"
                 style={{ backgroundColor: statusColor }}
               />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="font-bold text-sm text-white truncate">{username}</p>
-              <p className="text-[11px] text-[var(--text-dim)] truncate">@{user?.username || 'faeemaxn'}</p>
-              <div className="flex items-center gap-1.5 mt-1">
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: statusColor }} />
-                <span className="text-[10px] uppercase tracking-wider" style={{ color: statusColor }}>
-                  {statusLabel}
-                </span>
+              {/* Full name allowed to wrap here — popover is wide enough */}
+              <p className="text-sm font-bold text-white font-mono leading-tight break-words">{rawName}</p>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: statusColor }} />
+                <span className="text-[10px] text-[var(--text-dim)] font-mono">{statusLabel}</span>
               </div>
             </div>
-          </div>
-
-          {/* Activity Section */}
-          <div className="py-3 space-y-2 border-b border-white/10">
-            {spotify ? (
-              <div className="p-2.5 rounded-lg bg-[#1db954]/10 border border-[#1db954]/20 space-y-1">
-                <div className="flex items-center gap-1.5 text-[#1db954] text-[11px] font-semibold">
-                  <span>♫</span>
-                  <span>LISTENING TO SPOTIFY</span>
-                </div>
-                <p className="text-white font-medium truncate">{spotify.song}</p>
-                <p className="text-[var(--text-dim)] text-[11px] truncate">by {spotify.artist}</p>
-              </div>
-            ) : primaryActivity ? (
-              <div className="p-2.5 rounded-lg bg-white/5 border border-white/10 space-y-1">
-                <p className="text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wider">
-                  ACTIVE NOW
-                </p>
-                <p className="text-white font-medium truncate">{primaryActivity.name}</p>
-                {primaryActivity.details && (
-                  <p className="text-[var(--text-dim)] text-[11px] truncate">{primaryActivity.details}</p>
-                )}
-                {primaryActivity.state && (
-                  <p className="text-[var(--text-dim)] text-[11px] truncate">{primaryActivity.state}</p>
-                )}
-              </div>
-            ) : customStatus?.state ? (
-              <div className="p-2 rounded-lg bg-white/5 border border-white/10">
-                <p className="text-[10px] text-[var(--text-dim)] uppercase">STATUS</p>
-                <p className="text-white mt-0.5">{customStatus.state}</p>
-              </div>
-            ) : (
-              <div className="p-2 text-center text-[var(--text-dim)] text-[11px]">
-                {isOnline ? 'Currently active without public rich presence' : 'Currently offline on Discord'}
-              </div>
-            )}
-          </div>
-
-          {/* Footer action */}
-          <div className="pt-2.5 flex items-center justify-between text-[11px]">
-            <span className="text-[var(--text-dim)]">Lanyard Realtime</span>
             <a
-              href={`https://discord.com/users/${userId || '1409447267290714222'}`}
+              href={`https://discord.com/users/${userId || DEFAULT_DISCORD_USER_ID}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-[var(--accent)] hover:underline flex items-center gap-1"
+              className="text-[10px] font-mono text-[var(--accent)] hover:underline shrink-0"
             >
-              Open Discord ↗
+              View ↗
             </a>
           </div>
+
+          {/* Activity detail */}
+          {(coverLine1 || coverLine2) && (
+            <div className="px-4 pb-3">
+              <div className="p-2.5 rounded-lg bg-white/5 border border-white/10">
+                <p className="text-white text-[11px] font-semibold font-mono truncate">{coverLine1}</p>
+                {coverLine2 && (
+                  <p className="text-[var(--text-dim)] text-[10px] font-mono truncate mt-0.5">{coverLine2}</p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {!coverLine1 && !coverUrl && (
+            <p className="px-4 pb-3 text-[10px] text-[var(--text-dim)] font-mono">No active presence</p>
+          )}
         </div>
       )}
     </div>
